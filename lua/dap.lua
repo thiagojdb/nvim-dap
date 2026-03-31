@@ -423,7 +423,8 @@ do
   end
 
   M.listeners.on_config["dap.expand_variable"] = function(config)
-    return vim.tbl_map(expand_config_variables, config)
+    config = vim.tbl_map(expand_config_variables, config)
+    return require("dap.ext.vscode").resolve_env(config)
   end
 end
 

@@ -137,7 +137,7 @@ local function launch_external_terminal(env, terminal, args, cwd)
     env_formatted = {}
     -- Copy environment, prefer vars set by client
     for k, v in pairs(vim.tbl_extend('keep', env, vim.fn.environ())) do
-      if k:find "^[^=]*$" then -- correct variable?
+      if v ~= vim.NIL and k:find "^[^=]*$" then -- correct variable?
         env_formatted[#env_formatted+1] = k.."="..tostring(v)
       end
     end

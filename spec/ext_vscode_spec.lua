@@ -1,9 +1,15 @@
 ---@diagnostic disable: duplicate-set-field
 local ui_input = vim.ui.input
+local ui_select = vim.ui.select
+local cwd = vim.fn.getcwd()
+local from_process = vim.fn.getenv("FROM_PROCESS")
 local vscode = require('dap.ext.vscode')
 describe('dap.ext.vscode', function()
   after_each(function()
     vim.ui.input = ui_input
+    vim.ui.select = ui_select
+    vim.fn.chdir(cwd)
+    vim.fn.setenv("FROM_PROCESS", from_process == vim.NIL and nil or from_process)
   end)
 
   it('can load launch.json file and map adapter type to filetypes', function()
@@ -395,5 +401,132 @@ describe('dap.ext.vscode', function()
     end)()
     vim.wait(1000, function() return ok end)
     assert.are.same("${input:myCommand}", result)
+  end)
+
+  it('parses env files', function()
+    local env = vscode._parse_env([[
+      # comment
+      FOO=bar
+      export BAR = baz
+      SPACED = needs-trim
+      QUOTED="quoted value"
+      SINGLE='single value'
+      ESCAPED="say \"hi\""
+      WINDOWS="C:\temp"
+      WINDOWS_NEW="C:\new"
+    ]])
+
+    assert.are.same("bar", env.FOO)
+    assert.are.same("baz", env.BAR)
+    assert.are.same("needs-trim", env.SPACED)
+    assert.are.same("quoted value", env.QUOTED)
+    assert.are.same("single value", env.SINGLE)
+    assert.are.same('say "hi"', env.ESCAPED)
+    assert.are.same("C:\\temp", env.WINDOWS)
+    assert.are.same("C:\\new", env.WINDOWS_NEW)
+  end)
+
+  it('resolves envFile into env and allows env overrides', function()
+    local envfile = vim.fn.tempname()
+    vim.fn.writefile({
+      "FOO=from-file",
+      "BAR=from-file",
+    }, envfile)
+
+    local config = vscode.resolve_env({
+      type = "dummy",
+      request = "launch",
+      name = "Dummy",
+      envFile = envfile,
+      env = {
+        BAR = "from-config",
+        BAZ = "from-config",
+      }
+    })
+
+    assert.is_nil(config.envFile)
+    assert.are.same("from-file", config.env.FOO)
+    assert.are.same("from-config", config.env.BAR)
+    assert.are.same("from-config", config.env.BAZ)
+    os.remove(envfile)
+  end)
+
+  it('keeps explicit null env overrides when resolving envFile', function()
+    local envfile = vim.fn.tempname()
+    vim.fn.writefile({
+      "FOO=from-file",
+      "BAR=from-file",
+    }, envfile)
+
+    local config = vscode.resolve_env({
+      type = "dummy",
+      request = "launch",
+      name = "Dummy",
+      envFile = envfile,
+      env = {
+        BAR = vim.NIL,
+      }
+    })
+
+    assert.are.same("from-file", config.env.FOO)
+    assert.are.same(vim.NIL, config.env.BAR)
+    os.remove(envfile)
+  end)
+
+  it('resolves envFile after launch.json variable expansion', function()
+    local dap = require("dap")
+    local tmpdir = vim.fn.tempname()
+    vim.fn.mkdir(tmpdir, "p")
+    vim.fn.chdir(tmpdir)
+    vim.fn.mkdir(".vscode", "p")
+    vim.fn.writefile({ "FOO=from-file" }, ".vscode/test.env")
+
+    local config = dap.listeners.on_config["dap.expand_variable"]({
+      type = "dummy",
+      request = "launch",
+      name = "Dummy",
+      envFile = "${workspaceFolder}/.vscode/test.env",
+      env = {
+        BAR = "from-config",
+      }
+    })
+
+    assert.is_nil(config.envFile)
+    assert.are.same("from-file", config.env.FOO)
+    assert.are.same("from-config", config.env.BAR)
+    vim.fn.delete(tmpdir, "rf")
+  end)
+
+  it('keeps ${env:VAR} bound to the editor process env', function()
+    local dap = require("dap")
+    local tmpdir = vim.fn.tempname()
+    vim.fn.mkdir(tmpdir, "p")
+    vim.fn.chdir(tmpdir)
+    vim.fn.mkdir(".vscode", "p")
+    vim.fn.writefile({ "FROM_FILE=from-file" }, ".vscode/test.env")
+    vim.fn.setenv("FROM_PROCESS", "from-process")
+
+    local config = dap.listeners.on_config["dap.expand_variable"]({
+      type = "dummy",
+      request = "launch",
+      name = "Dummy",
+      envFile = "${workspaceFolder}/.vscode/test.env",
+      program = "${env:FROM_FILE}-${env:FROM_PROCESS}",
+    })
+
+    assert.are.same("-from-process", config.program)
+    assert.are.same("from-file", config.env.FROM_FILE)
+    vim.fn.delete(tmpdir, "rf")
+  end)
+
+  it('errors when envFile cannot be read', function()
+    assert.has_error(function()
+      vscode.resolve_env({
+        type = "dummy",
+        request = "launch",
+        name = "Dummy",
+        envFile = vim.fn.tempname(),
+      })
+    end, "Error reading envFile")
   end)
 end)

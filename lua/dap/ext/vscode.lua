@@ -6,6 +6,83 @@ M.json_decode = vim.json.decode
 M.type_to_filetypes = {}
 
 
+local function read_file(path)
+  local fp, err = io.open(path, "r")
+  if not fp then
+    return nil, err
+  end
+  local contents = fp:read("*a")
+  fp:close()
+  return contents
+end
+
+
+local function parse_env_value(value)
+  value = vim.trim(value)
+  local quote = value:sub(1, 1)
+  if (quote == '"' or quote == "'") and value:sub(-1) == quote then
+    value = value:sub(2, -2)
+    value = value:gsub("\\\\", "\\")
+    if quote == '"' then
+      value = value:gsub('\\"', '"')
+    else
+      value = value:gsub("\\'", "'")
+    end
+  end
+  return value
+end
+
+
+---@param contents string
+---@return table<string, string>
+function M._parse_env(contents)
+  local env = {}
+  for line in contents:gmatch("([^\n]*)\n?") do
+    line = line:gsub("\r$", "")
+    line = vim.trim(line)
+    if line ~= "" and not vim.startswith(line, "#") then
+      local key, value = line:match("^([%w_%.%-]+)%s*=%s*(.*)$")
+      if not key then
+        key, value = line:match("^export%s+([%w_%.%-]+)%s*=%s*(.*)$")
+      end
+      if key then
+        env[key] = parse_env_value(value)
+      end
+    end
+  end
+  return env
+end
+
+
+local function resolve_envfile_path(path)
+  if vim.fn.fnamemodify(path, ":p") == path then
+    return path
+  end
+  return vim.fn.fnamemodify(path, ":p")
+end
+
+
+---@param config dap.Configuration
+---@return dap.Configuration
+function M.resolve_env(config)
+  local envfile = config.envFile
+  if type(envfile) ~= "string" or envfile == "" then
+    return config
+  end
+
+  local resolved_path = resolve_envfile_path(envfile)
+  local contents, err = read_file(resolved_path)
+  if not contents then
+    error(string.format("Error reading envFile `%s`: %s", resolved_path, err or "unable to open file"))
+  end
+
+  local env = vim.tbl_extend("force", M._parse_env(contents), config.env or {})
+  config.envFile = nil
+  config.env = env
+  return config
+end
+
+
 ---@class dap.vscode.launch.Input
 ---@field id string
 ---@field type "promptString"|"pickString"
@@ -187,10 +264,8 @@ function M.getconfigs(path)
   end
   local contents
   if vim.fn.has("nvim-0.12") == 1 then
-    local fp = io.open(resolved_path, "r")
-    if fp then
-      contents = fp:read("*a")
-    else
+    contents = read_file(resolved_path)
+    if not contents then
       return {}
     end
   else

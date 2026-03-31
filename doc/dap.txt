@@ -378,6 +378,17 @@ These are shown to the user as options.
 
 Inputs can be referenced with `${input:<id>}` placeholders.
 
+`launch.json` configurations can also define an `"envFile"` property pointing
+to a dotenv-style file. The file is read when the configuration is launched and
+merged into `"env"`.
+
+- Variables from `"env"` take precedence over variables loaded from `"envFile"`.
+- `"env"` values set to `null` keep the variable unset for the launched process.
+- `"envFile"` supports the same variable expansion as the rest of the
+  configuration, for example `${workspaceFolder}/.env`.
+- `${env:NAME}` keeps reading Neovim's own process environment. It does not
+  read values from `"envFile"`.
+
 >json
   {
       "version": "0.2.0",
